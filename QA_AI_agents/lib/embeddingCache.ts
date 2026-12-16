@@ -4,23 +4,18 @@ import type { Embeddings } from "@langchain/core/embeddings";
 import type { VectorStore } from "@langchain/core/vectorstores";
 import fs from "node:fs";
 import path from "node:path";
-
-const DEFAULT_CACHE_DIR =
-  path.join(
-    path.dirname(new URL(import.meta.url).pathname),
-    "..",
-    "qa-docs",
-    "cache"
-  ) + path.sep;
+import { QA_CACHE_DIR } from "../core/config";
 
 const pathJoin = (dir: string, file: string) =>
   dir.endsWith("/") || dir.endsWith(path.sep)
     ? `${dir}${file}`
     : path.join(dir, file);
 
+export const EMBEDDING_MODEL = "gemini-embedding-001";
+
 export function makeEmbeddings() {
   return new GoogleGenerativeAIEmbeddings({
-    model: "gemini-embedding-001",
+    model: EMBEDDING_MODEL,
     maxRetries: 8,
   });
 }
@@ -37,7 +32,7 @@ export async function addDocumentsCached(
   splits: Document[],
   cacheKey: string,
   batchSize = 90,
-  cacheDir = DEFAULT_CACHE_DIR
+  cacheDir = QA_CACHE_DIR
 ): Promise<number> {
   const cachePath = pathJoin(cacheDir, `${cacheKey}.json`);
   if (fs.existsSync(cachePath)) {

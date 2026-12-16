@@ -23,6 +23,10 @@ export type HistoricDefect = {
   source: "jira" | "local";
   url?: string;
   description?: string;
+  /** When the bug was created. Recency uses this, not the last comment time. */
+  created?: string;
+  /** ISO time when the bug was last updated. */
+  updated?: string;
 };
 
 const AREA_KEYWORDS: { area: string; re: RegExp }[] = [
@@ -50,13 +54,11 @@ function severityFromPriority(priority: string): HistoricDefect["severity"] {
   return "Medium";
 }
 
-function severityFromText(text: string): HistoricDefect["severity"] {
-  if (/severity:\s*critical|\bseverity\b/i.test(text)) return "Critical";
-  if (/severity:\s*high|\bhigh\b/i.test(text) && /severity/i.test(text))
-    return "High";
-  if (/severity:\s*low/i.test(text)) return "Low";
-  if (/severity:\s*medium/i.test(text)) return "Medium";
-  return "Medium";
+export function severityFromText(text: string): HistoricDefect["severity"] {
+  const m = text.match(/severity:\s*(critical|high|medium|low)/i);
+  if (!m) return "Medium";
+  const word = m[1].toLowerCase();
+  return (word[0].toUpperCase() + word.slice(1)) as HistoricDefect["severity"];
 }
 
 export function inferAreas(text: string): string[] {
@@ -76,7 +78,7 @@ export function inferAreas(text: string): string[] {
   return [...areas];
 }
 
-function parseLocalDefectMarkdown(text: string, file: string): HistoricDefect[] {
+export function parseLocalDefectMarkdown(text: string, file: string): HistoricDefect[] {
   const chunks = text.split(/^##\s+/m).slice(1);
   const out: HistoricDefect[] = [];
   for (const chunk of chunks) {
@@ -86,6 +88,8 @@ function parseLocalDefectMarkdown(text: string, file: string): HistoricDefect[] 
     const key = keyMatch?.[1] ?? `LOCAL-${out.length + 1}`;
     const summary = header.replace(/^[A-Z]+-\d+:\s*/, "").trim() || header;
     const body = lines.join("\n");
+    const created = body.match(/(?:created|date):\s*(.+)$/im)?.[1]?.trim();
+    const updated = body.match(/updated:\s*(.+)$/im)?.[1]?.trim();
     out.push({
       key,
       summary,
@@ -95,6 +99,8 @@ function parseLocalDefectMarkdown(text: string, file: string): HistoricDefect[] 
       source: "local",
       url: `file://${file}`,
       description: body.slice(0, 1500),
+      created: created || undefined,
+      updated: updated || undefined,
     });
   }
   return out;
@@ -130,6 +136,7 @@ async function fetchJiraBugs(maxResults = 50): Promise<HistoricDefect[]> {
         "priority",
         "labels",
         "updated",
+        "created",
       ],
     }),
   });
@@ -153,6 +160,7 @@ async function fetchJiraBugs(maxResults = 50): Promise<HistoricDefect[]> {
       priority: f.priority?.name ?? "Medium",
       assignee: f.assignee?.displayName ?? "Unassigned",
       updated: f.updated ?? "",
+      created: f.created ?? "",
       url: `${baseUrl}/browse/${raw.key}`,
       description:
         typeof f.description === "string"
@@ -165,7 +173,7 @@ async function fetchJiraBugs(maxResults = 50): Promise<HistoricDefect[]> {
 
 function jiraToDefect(i: JiraIssueSummary): HistoricDefect {
   const text = `${i.summary}\n${i.description}\n${i.issuetype}`;
-  return {
+    return {
     key: i.key,
     summary: i.summary,
     severity: severityFromPriority(i.priority),
@@ -174,6 +182,8 @@ function jiraToDefect(i: JiraIssueSummary): HistoricDefect {
     source: "jira",
     url: i.url,
     description: i.description?.slice(0, 1500),
+    created: i.created || undefined,
+    updated: i.updated || undefined,
   };
 }
 

@@ -20,9 +20,10 @@ import {
   formatJiraIssuesMarkdown,
   listJiraIssues,
 } from "./connectors/jira";
-import { optimizeTestCoverage } from "./agents/coverageOptimizerAgent";
-import { generateTestCasesForJiraKey } from "./agents/jiraTestCaseAgent";
-import { selectTestsForDevChange } from "./agents/testSelectionAgent";
+import { optimizeTestCoverage } from "./agents/Risk_Based_Testing";
+import { predictDefects } from "./agents/Predictive_Defect_Analysis";
+import { generateTestCasesForJiraKey } from "./agents/TestCase_Design_JIRA";
+import { selectTestsForDevChange } from "./agents/Selective_Regression";
 import { guardToolInput, redactDeep } from "./core/guardrails";
 
 function blockedTool(input: ReturnType<typeof guardToolInput>) {
@@ -162,11 +163,44 @@ const generateTestsForJiraTool = tool(
   {
     name: "generate_tests_for_jira_issue",
     description:
-      "Fetch a specific Jira issue by key (e.g. SCRUM-8) via live API (or local live index / Qdrant fallback) and generate QA test cases for it. Use when the user asks for test cases / scenarios for a Jira id/key.",
+      "Test Case Design Agent. Fetch a specific Jira issue by key (e.g. SCRUM-8) via live API (or local live index / Qdrant fallback) and write Given/When/Then test cases. Use when the user asks for test cases / scenarios for a Jira id/key.",
     schema: z.object({
       issueKey: z
         .string()
         .describe("Jira issue key such as SCRUM-8 or PROJECT-123"),
+    }),
+  }
+);
+
+const predictDefectsTool = tool(
+  async ({ prOrUrl }) => {
+    const gate = guardToolInput(
+      prOrUrl
+        ? `predict defect likelihood for code change ${prOrUrl}`
+        : "predict defect likelihood for the latest code change",
+      "predict_defects"
+    );
+    if (!gate.ok) return blockedTool(gate);
+
+    const result = await predictDefects({
+      prOrUrl: prOrUrl || undefined,
+      syncDocs: true,
+    });
+    try {
+      await ensureIngested();
+    } catch {
+      /* optional */
+    }
+    return JSON.stringify(redactDeep({ ...result, guardrailAuditId: gate.auditId }), null, 2);
+  },
+  {
+    name: "predict_defects",
+    description: `Defect Likelihood Agent for ${DEV_REPO}. Uses past Jira/local defects (count, severity, 90-day recency from the created date) and whether the current diff touches that area. Returns High/Medium/Low per area. Does not name a future bug. Use for "predict defects", "where is this change likely to break". For which tests to run, use the Coverage Planning Agent (optimize_test_coverage) or the Regression Selection Agent (select_tests_for_dev_change).`,
+    schema: z.object({
+      prOrUrl: z
+        .string()
+        .optional()
+        .describe("Optional PR number or GitHub PR URL for the dev change."),
     }),
   }
 );
@@ -194,7 +228,7 @@ const optimizeTestCoverageTool = tool(
   },
   {
     name: "optimize_test_coverage",
-    description: `Optimal risk-based test coverage using (1) historic prod/Jira defects and (2) current code changes in ${DEV_REPO}. Allocates deep coverage to high-risk areas and smoke/skip to low-risk areas. Returns area plan, selected automation, recommended new cases, and run commands. Prefer this for "optimize coverage", "high risk more tests", "historic defects + code change".`,
+    description: `Coverage Planning Agent for ${DEV_REPO}. Uses historic defects and the current diff. Allocates deep coverage to high-risk areas and smoke/skip to low-risk areas. Returns the area plan, selected automation, recommended new cases, and run commands. Prefer this for "optimize coverage", "high risk more tests", "historic defects + code change".`,
     schema: z.object({
       prOrUrl: z
         .string()
@@ -228,7 +262,7 @@ const selectTestsForDevChangeTool = tool(
   },
   {
     name: "select_tests_for_dev_change",
-    description: `Lighter change-impact selection for ${DEV_REPO} without full historic-defect budgeting. Use for simple "which tests for this PR" questions. For optimized high/low risk coverage, prefer optimize_test_coverage.`,
+    description: `Regression Selection Agent for ${DEV_REPO}. Chooses which existing automated tests to run for a pull request. Use for "which tests for this PR". For a deep/smoke/skip plan from historic defects, use the Coverage Planning Agent (optimize_test_coverage).`,
     schema: z.object({
       prOrUrl: z
         .string()
@@ -266,6 +300,7 @@ const askEnterpriseQa = tool(
           result.answer.suggestedAutomationCandidates,
         agentCitations: result.agentResults.map((a) => ({
           agent: a.agent,
+          name: a.name,
           citations: a.citations,
         })),
         outputWarnings: result.outputWarnings,
@@ -291,6 +326,7 @@ const agent = createAgent({
   model: LITE_MODEL,
   tools: [
     generateTestsForJiraTool,
+    predictDefectsTool,
     optimizeTestCoverageTool,
     selectTestsForDevChangeTool,
     listJiraIssuesTool,
@@ -309,11 +345,12 @@ All tools enforce input guardrails (QA allowlist, injection block, secret/PII re
 If a tool returns blocked=true, tell the user the request was blocked and do not invent an answer.
 
 Tool choice:
-- Test cases / scenarios for a specific Jira key (e.g. PROJ-8) → generate_tests_for_jira_issue FIRST. Pass the issue key. Then present the returned testCases clearly.
-- Optimize coverage / historic defects + code change → optimize_test_coverage.
-- Simple "which automated tests for this PR/diff" → select_tests_for_dev_change.
-- Open/list Jira IDs (not test-case gen) → list_jira_issues.
-- List GitHub automation repos → list_github_repos.
+- Test cases / scenarios for a specific Jira key (e.g. PROJ-8) → Test Case Design Agent (generate_tests_for_jira_issue) FIRST. Pass the issue key. Then present the returned testCases clearly.
+- Predict defects / where this change is likely to break → Defect Likelihood Agent (predict_defects). This is a High/Medium/Low area score, not a named future bug.
+- Optimize coverage / historic defects + code change → Coverage Planning Agent (optimize_test_coverage).
+- Simple "which automated tests for this PR/diff" → Regression Selection Agent (select_tests_for_dev_change).
+- Open/list Jira IDs (not test-case gen) → Live Jira Board (list_jira_issues).
+- List GitHub automation repos → Live GitHub Catalog (list_github_repos).
 - Other requirements / gaps / API contracts → ask_enterprise_qa.
 
 generate_tests_for_jira_issue order: live Jira → local qa-docs/jira/live → Qdrant chunks.

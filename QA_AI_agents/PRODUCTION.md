@@ -67,7 +67,7 @@ Ephemeral `trycloudflare.com` URLs are **not** production.
 | Readiness | `GET /readyz` |
 | Smoke | `npm run qa:smoke` |
 | Logs | JSON lines on stdout (`QA_LOG_LEVEL=info`) |
-| Audit | `qa-agentic-rag/qa-output/audit/guardrails.jsonl` |
+| Audit | `QA_AI_agents/qa-output/audit/guardrails.jsonl` |
 | Backups | Volume `qdrant_data` + `qa_docs_data` |
 
 ## Still out of scope (org-level)

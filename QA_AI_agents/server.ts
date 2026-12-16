@@ -44,8 +44,10 @@ const OUT_DIR = path.join(PKG_DIR, "qa-output");
 let shuttingDown = false;
 
 function clientKey(req: http.IncomingMessage): string {
-  const xf = req.headers["x-forwarded-for"];
-  if (typeof xf === "string" && xf.trim()) return xf.split(",")[0]!.trim();
+  if (process.env.QA_TRUST_PROXY === "true") {
+    const xf = req.headers["x-forwarded-for"];
+    if (typeof xf === "string" && xf.trim()) return xf.split(",")[0]!.trim();
+  }
   return req.socket.remoteAddress ?? "unknown";
 }
 

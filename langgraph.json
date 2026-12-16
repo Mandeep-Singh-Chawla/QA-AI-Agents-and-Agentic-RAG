@@ -1,6 +1,6 @@
 {
   "graphs": {
-    "qa_agentic": "./qa-agentic-rag/langgraphServer.ts:graph"
+    "qa_agentic": "./QA_AI_agents/langgraphServer.ts:graph"
   },
   "env": ".env"
 }

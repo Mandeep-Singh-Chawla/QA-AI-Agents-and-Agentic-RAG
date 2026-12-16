@@ -26,6 +26,7 @@ export type JiraIssueSummary = {
   priority: string;
   assignee: string;
   updated: string;
+  created?: string;
   url: string;
   description: string;
 };
@@ -116,6 +117,27 @@ function toSummary(issue: any, baseUrl: string): JiraIssueSummary {
   };
 }
 
+const JIRA_KEY_RE = /^[A-Z][A-Z0-9]{1,9}-\d+$/;
+const NOT_JIRA_PROJECT = new Set([
+  "UTF",
+  "SHA",
+  "ISO",
+  "RFC",
+  "AES",
+  "MD",
+  "CVE",
+  "IEEE",
+  "BASE",
+]);
+
+/** A key that is safe to use as a file name. Rejects path separators and encoding tokens. */
+export function isSafeJiraIssueKey(raw: string): boolean {
+  const key = raw.trim().toUpperCase();
+  if (!JIRA_KEY_RE.test(key)) return false;
+  const project = key.slice(0, key.lastIndexOf("-"));
+  return !NOT_JIRA_PROJECT.has(project);
+}
+
 /** Fetch one issue by key (e.g. SCRUM-8) via live Jira API. */
 export async function fetchJiraIssueByKey(issueKey: string): Promise<{
   ok: boolean;
@@ -126,27 +148,40 @@ export async function fetchJiraIssueByKey(issueKey: string): Promise<{
 }> {
   const key = issueKey.trim().toUpperCase();
   const { baseUrl } = getAtlassianConfig();
+  if (!isSafeJiraIssueKey(key)) {
+    return {
+      ok: false,
+      message: `Invalid Jira issue key: ${issueKey}`,
+      source: "none",
+    };
+  }
 
   if (isJiraConfigured()) {
-    const res = await atlassianFetch(
-      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,description,status,issuetype,priority,labels,assignee,created,updated`
-    );
-    if (res.ok) {
-      const raw = await res.json();
-      const issue = toSummary(raw, baseUrl);
-      const file = writeIssueDoc(issue);
-      refreshJiraIndexFromDisk();
-      return {
-        ok: true,
-        issue,
-        markdown: issueToMarkdown(issue),
-        message: `Fetched ${key} live from Jira (${file})`,
-        source: "live",
-      };
+    try {
+      const res = await atlassianFetch(
+        `/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,description,status,issuetype,priority,labels,assignee,created,updated`
+      );
+      if (res.ok) {
+        const raw = await res.json();
+        const issue = toSummary(raw, baseUrl);
+        const file = writeIssueDoc(issue);
+        refreshJiraIndexFromDisk();
+        return {
+          ok: true,
+          issue,
+          markdown: issueToMarkdown(issue),
+          message: `Fetched ${key} live from Jira (${file})`,
+          source: "live",
+        };
+      }
+      const body = await res.text();
+      console.warn(`[jira] live fetch ${key} failed: ${res.status} ${body.slice(0, 120)}`);
+    } catch (e) {
+      console.warn(
+        `[jira] live fetch ${key} failed:`,
+        e instanceof Error ? e.message : e
+      );
     }
-    const body = await res.text();
-    // Fall through to disk if API fails
-    console.warn(`[jira] live fetch ${key} failed: ${res.status} ${body.slice(0, 120)}`);
   }
 
   // Fallback: webhook/ingest may have written the file already
@@ -412,7 +447,18 @@ export function applyJiraWebhookPayload(payload: any): JiraWebhookResult {
     };
   }
 
-  const key = String(issue.key);
+  const key = String(issue.key).trim().toUpperCase();
+  if (!isSafeJiraIssueKey(key)) {
+    return {
+      ok: true,
+      handled: false,
+      event,
+      key,
+      action: "ignored",
+      written: [],
+      message: `Ignored unsafe issue key`,
+    };
+  }
   // Optional: only index configured project
   if (projectKey && !key.startsWith(`${projectKey}-`)) {
     return {

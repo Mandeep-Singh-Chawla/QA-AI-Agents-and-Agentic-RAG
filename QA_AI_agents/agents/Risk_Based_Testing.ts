@@ -1,11 +1,11 @@
 /**
- * Coverage Optimizer Agent — risk-based test coverage planning.
+ * Risk_Based_Testing — deep, moderate, smoke, or skip by area.
  * Historic prod defects + current dev code changes
  * → deep coverage on high-risk areas, smoke/skip on low-risk.
  */
 import { createAgent, initChatModel } from "langchain";
 import z from "zod";
-import { AUTOMATION_REPOS, DEV_REPO, LITE_MODEL } from "../core/config";
+import { AUTOMATION_REPOS, DEV_REPO, IMPACT_LLM_ENABLED, LITE_MODEL } from "../core/config";
 import {
   buildAutomationCatalog,
   syncAutomationCatalogToDocs,
@@ -20,11 +20,12 @@ import {
   fetchDevChangeSet,
   syncDevChangeToDocs,
   type DevChangeSet,
-} from "../connectors/devChange";
+} from "../connectors/githubChange";
 import {
+  isDocsPath,
   selectTestsForDevChange,
   type SelectedTest,
-} from "./testSelectionAgent";
+} from "./Selective_Regression";
 
 export type CoverageLevel = "deep" | "moderate" | "smoke" | "skip";
 
@@ -62,15 +63,15 @@ export type OptimizeCoverageResult = {
   runCommands: string[];
   coverageStrategy: string[];
   notes: string[];
+  /** Set when this result used the impact selector. The note text repeats these. */
+  impactScope?: "selected" | "smoke" | "full";
+  impactConfidence?: "high" | "medium" | "low";
 };
-
-const DOC_FILE_RE =
-  /citation|\.md$|\.cff$|docs?\/|readme|changelog|_version|pyproject\.toml|package\.json|setup\.cfg|license/i;
 
 const CHANGE_AREA_RULES: { pattern: RegExp; areas: string[] }[] = [
   {
-    pattern: /\bmetric|evaluate|evaluation|scorer\b/i,
-    areas: ["llm-evaluation", "api", "metric"],
+    pattern: /\b(metric|evaluate|evaluation|scorer)\b/i,
+    areas: ["llm-evaluation"],
   },
   { pattern: /prompt|dataset|golden/i, areas: ["test-data", "dataset", "api"] },
   { pattern: /guard|safety|security|pii|jailbreak/i, areas: ["security", "guard", "api"] },
@@ -79,19 +80,20 @@ const CHANGE_AREA_RULES: { pattern: RegExp; areas: string[] }[] = [
     areas: ["auth", "login", "security"],
   },
   { pattern: /(^|\/)(api|http|client|rest)(\/|_)|\bendpoint\b/i, areas: ["api"] },
-  { pattern: /ui|frontend|component|\.tsx?$/i, areas: ["ui"] },
+  { pattern: /\bui\b|frontend|\bcomponent\b|\.(tsx|jsx)$/i, areas: ["ui"] },
   { pattern: /mobile|android|ios|appium/i, areas: ["mobile"] },
-  { pattern: /checkout|cart|coupon|payment/i, areas: ["checkout", "payment"] },
-  { pattern: DOC_FILE_RE, areas: ["docs"] },
+  { pattern: /\b(checkout|cart|coupon|payments?)\b/i, areas: ["checkout", "payment"] },
 ];
 
-function areasFromChange(change: DevChangeSet): Set<string> {
+export function areasFromChange(change: DevChangeSet): Set<string> {
   const areas = new Set<string>();
   for (const f of change.files) {
     // Don't treat repo folder name "deepeval" alone as evaluation logic change
-    const hay = DOC_FILE_RE.test(f.filename)
-      ? f.filename
-      : `${f.filename}\n${f.patch ?? ""}`;
+    if (isDocsPath(f.filename)) {
+      areas.add("docs");
+      continue;
+    }
+    const hay = `${f.filename}\n${f.patch ?? ""}`;
     for (const rule of CHANGE_AREA_RULES) {
       if (rule.pattern.test(hay)) rule.areas.forEach((a) => areas.add(a));
     }
@@ -99,10 +101,10 @@ function areasFromChange(change: DevChangeSet): Set<string> {
   return areas;
 }
 
-function isDocsOnlyChange(change: DevChangeSet): boolean {
+export function isDocsOnlyChange(change: DevChangeSet): boolean {
   return (
     change.files.length > 0 &&
-    change.files.every((f) => DOC_FILE_RE.test(f.filename))
+    change.files.every((f) => isDocsPath(f.filename))
   );
 }
 
@@ -143,19 +145,14 @@ function scoreAutomationForArea(
   for (const t of test.tags) {
     if (t.includes(area) || area.includes(t)) score += 4;
   }
-  if (area === "api" && test.framework === "restassured") score += 6;
-  if (area === "ui" && test.framework === "selenium") score += 6;
+  if (area === "api" && (test.framework === "restassured" || test.framework === "pytest")) score += 6;
+  if (area === "ui" && (test.framework === "selenium" || test.framework === "playwright")) score += 6;
   if (area === "mobile" && test.framework === "appium") score += 6;
   if (
     (area === "auth" || area === "login") &&
     /login|auth|lock/.test(hay)
   )
     score += 10;
-  if (
-    (area === "llm-evaluation" || area === "metric") &&
-    test.framework === "restassured"
-  )
-    score += 5;
   if (area === "security" || area === "guard") {
     if (/security|guard|auth|login/.test(hay)) score += 6;
     if (test.framework === "restassured") score += 3;
@@ -242,7 +239,14 @@ function recommendCases(
         : `No named defect; still deep-cover ${plan.area} because change touched it with elevated risk.`,
     });
     n += 1;
-    if (plan.riskScore >= 8) {
+    const securityRelated =
+      ["security", "auth", "login", "guard"].includes(plan.area) ||
+      related.some((d) =>
+        /security|pii|password|xss|injection|oauth|jwt/i.test(
+          `${d.summary}\n${d.description ?? ""}`
+        )
+      );
+    if (plan.riskScore >= 8 && securityRelated) {
       cases.push({
         id: `OPT-${String(n).padStart(3, "0")}`,
         title: `Security/boundary — ${plan.area}`,
@@ -289,19 +293,37 @@ function buildRunCommands(
         `# Verify ${DEV_REPO || "DEV_REPO"} builds/docs as your team normally does, then run a small smoke set if needed.`,
     ];
   }
-  const byRepo = new Map<string, string[]>();
-  for (const t of selected) {
-    const arr = byRepo.get(t.repo) ?? [];
-    arr.push(t.name);
-    byRepo.set(t.repo, arr);
-  }
   const cmds: string[] = [];
-  for (const [repo, names] of byRepo) {
-    const uniq = [...new Set(names)].slice(0, 15);
+  const groups = new Map<string, SelectedTest[]>();
+  for (const t of selected) {
+    const key = `${t.repo}\u0000${t.runner ?? t.framework ?? "unknown"}`;
+    const arr = groups.get(key) ?? [];
+    arr.push(t);
+    groups.set(key, arr);
+  }
+  for (const [key, tests] of groups) {
+    const repo = key.split("\u0000")[0] ?? "";
     const short = repo.split("/")[1] ?? repo;
-    cmds.push(
-      `# ${short} (risk-optimized subset)\ncd <clone ${repo}> && mvn test -Dtest=${uniq.join(",")}`
-    );
+    const runner = tests[0]?.runner ?? tests[0]?.framework ?? "";
+    const paths = [...new Set(tests.map((t) => t.path))].slice(0, 15);
+    const names = [...new Set(tests.map((t) => t.name))].slice(0, 15);
+    const fw = runner.toLowerCase();
+    const q = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+    let cmd = `# runner unknown — run ${names.map(q).join(" ")} with the repo's test tool`;
+    if (fw === "maven" || fw === "junit" || fw === "testng")
+      cmd = `mvn test -Dtest=${names.map(q).join(",")}`;
+    else if (fw === "playwright")
+      cmd = `npx playwright test ${paths.map(q).join(" ")}`;
+    else if (fw === "pytest") cmd = `pytest ${paths.map(q).join(" ")}`;
+    else if (fw === "cypress")
+      cmd = `npx cypress run --spec ${paths.map(q).join(",")}`;
+    else if (fw === "gradle")
+      cmd = `./gradlew test ${names.map((n) => `--tests ${q(n)}`).join(" ")}`.trim();
+    else if (fw === "jest" || fw === "vitest")
+      cmd = `npx ${fw} ${paths.map(q).join(" ")}`;
+    else if (fw === "npm" || fw === "cucumber-js")
+      cmd = `npm test -- ${paths.map(q).join(" ")}`;
+    cmds.push(`# ${short} (risk-optimized subset)\ncd <clone ${repo}> && ${cmd}`);
   }
   return cmds;
 }
@@ -321,7 +343,7 @@ async function strategyNotes(
     "Low / docs-only areas get smoke or skip — do not run full regression.",
     `Dev change ${change.refLabel}: optimize for signal, not suite size.`,
   ];
-  if ((process.env.QA_IMPACT_LLM ?? "true").toLowerCase() === "false") {
+  if (!IMPACT_LLM_ENABLED) {
     return { coverageStrategy: fallbackStrategy, notes: [] };
   }
   try {
@@ -373,7 +395,6 @@ export async function optimizeTestCoverage(opts?: {
 }): Promise<OptimizeCoverageResult> {
   const change = await fetchDevChangeSet({
     prOrUrl: opts?.prOrUrl,
-    fallbackToLatest: true,
   });
   if (!change.ok) {
     return {
@@ -461,6 +482,9 @@ export async function optimizeTestCoverage(opts?: {
 
   const docsOnly = isDocsOnlyChange(change);
   let selectedAutomation: SelectedTest[] = [];
+  const impactNotes: string[] = [];
+  let impactScope: OptimizeCoverageResult["impactScope"];
+  let impactConfidence: OptimizeCoverageResult["impactConfidence"];
 
   if (!docsOnly) {
     const catalog = await buildAutomationCatalog();
@@ -474,13 +498,34 @@ export async function optimizeTestCoverage(opts?: {
         syncDocs: false,
       });
       selectedAutomation = impact.selectedTests;
+      impactScope = impact.recommendedScope;
+      impactConfidence = impact.confidence;
+      impactNotes.push(
+        `Impact run scope: ${impact.recommendedScope ?? "selected"} (confidence ${impact.confidence ?? "low"}).`,
+        ...impact.notes.slice(0, 6)
+      );
     }
 
-    // Cap to budget — do not inflate beyond allocated slots
-    const totalBudget = areaPlans.reduce((n, p) => n + p.budgetSlots, 0);
-    selectedAutomation = selectedAutomation
-      .sort((a, b) => b.score - a.score)
-      .slice(0, Math.max(totalBudget, 0));
+    // Cap to budget. Coverage-backed tests are kept even when that exceeds the budget.
+    const areaBudget = areaPlans.reduce((n, p) => n + p.budgetSlots, 0);
+    const totalBudget =
+      areaBudget === 0 && impactScope === "smoke" ? selectedAutomation.length : areaBudget;
+    if (areaBudget === 0 && impactScope === "smoke" && selectedAutomation.length) {
+      impactNotes.push(
+        "No functional area budget. Kept the smoke tests selected for this build or dependency change."
+      );
+    }
+    const mustKeep = selectedAutomation.filter((t) => t.tier === "mandatory");
+    const rest = selectedAutomation
+      .filter((t) => t.tier !== "mandatory")
+      .sort((a, b) => b.score - a.score);
+    const room = Math.max(0, Math.max(totalBudget, 0) - mustKeep.length);
+    if (mustKeep.length > totalBudget) {
+      impactNotes.push(
+        `${mustKeep.length} coverage-backed tests are kept even though the area budget is ${totalBudget}.`
+      );
+    }
+    selectedAutomation = [...mustKeep, ...rest.slice(0, room)];
   }
 
   const recommendedNewCases = recommendCases(areaPlans, profile.defects);
@@ -518,7 +563,15 @@ export async function optimizeTestCoverage(opts?: {
         : `Automation repos: ${AUTOMATION_REPOS.join(", ")}`,
       "High-risk areas get more slots; low-risk get smoke/skip.",
       ...(change.fromCache ? ["Dev diff loaded from local cache (GitHub API limited)."] : []),
+      ...(change.filesTruncated
+        ? [
+            `Only ${change.files.length} changed files were loaded. The coverage plan does not cover the rest of the pull request.`,
+          ]
+        : []),
+      ...impactNotes,
       ...llmNotes,
     ],
+    impactScope,
+    impactConfidence,
   };
 }

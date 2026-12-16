@@ -11,8 +11,13 @@ import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { Document } from "@langchain/core/documents";
 import type { VectorStore } from "@langchain/core/vectorstores";
-import { makeEmbeddings, addDocumentsCached } from "../lib/vectorCache";
 import {
+  EMBEDDING_MODEL,
+  makeEmbeddings,
+  addDocumentsCached,
+} from "../lib/embeddingCache";
+import {
+  EMBEDDING_DIM,
   QA_CACHE_DIR,
   QA_DOCS_DIR,
   SOURCES,
@@ -21,6 +26,8 @@ import {
 } from "../core/config";
 import {
   createFreshVectorStore,
+  deleteQdrantSources,
+  openIndexStore,
   openVectorStore,
   vectorBackendLabel,
   type QaVectorStore,
@@ -28,7 +35,7 @@ import {
 import { syncGithubToDocs } from "../connectors/github";
 import { syncAutomationCatalogToDocs } from "../connectors/automationCatalog";
 import { syncDefectsToDocs } from "../connectors/defects";
-import { syncDevChangeToDocs } from "../connectors/devChange";
+import { syncDevChangeToDocs } from "../connectors/githubChange";
 import {
   applyJiraWebhookPayload,
   isJiraConfigured,
@@ -202,31 +209,61 @@ export async function syncLiveSources(
   return messages;
 }
 
+let ingestTail: Promise<void> = Promise.resolve();
+
+function enqueueIngest<T>(job: () => Promise<T>): Promise<T> {
+  const run = ingestTail.then(job, job);
+  ingestTail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 /**
- * Rebuild in-memory vector store from files already on disk (no live API sync).
- * Used after Jira webhooks and when Studio detects a webhook stamp.
+ * Rebuild the vector store from files already on disk (no live API sync).
+ * A partial source list deletes and replaces only those sources.
  */
 export async function reindexFromDisk(sources?: SourceName[]): Promise<{
   files: number;
   chunks: number;
   bySource: Record<string, number>;
 }> {
+  return enqueueIngest(() => reindexFromDiskUnlocked(sources));
+}
+
+async function reindexFromDiskUnlocked(sources?: SourceName[]): Promise<{
+  files: number;
+  chunks: number;
+  bySource: Record<string, number>;
+}> {
   const wanted = sources?.length ? sources : [...SOURCES];
-  const files = listFilesRecursive(QA_DOCS_DIR).filter((f) => {
-    const src = detectSource(f);
-    return src === "other" ? false : wanted.includes(src);
-  });
+  const partial = wanted.length < SOURCES.length;
+  const allFiles = listFilesRecursive(QA_DOCS_DIR).filter(
+    (f) => detectSource(f) !== "other"
+  );
+  const files = partial
+    ? allFiles.filter((f) => wanted.includes(detectSource(f) as SourceName))
+    : allFiles;
+  // Memory cannot delete one source in place. Rebuild from every file on disk.
+  const toIndex =
+    partial && VECTOR_BACKEND !== "qdrant" ? allFiles : files;
 
   const splitter = new RecursiveCharacterTextSplitter({
     chunkSize: 1000,
     chunkOverlap: 200,
   });
   const embeddings = makeEmbeddings();
-  store = await createFreshVectorStore(embeddings);
+  if (partial && VECTOR_BACKEND === "qdrant") {
+    await deleteQdrantSources(wanted);
+    store = await openIndexStore(embeddings);
+  } else {
+    store = await createFreshVectorStore(embeddings);
+  }
   const bySource: Record<string, number> = {};
   let chunks = 0;
 
-  for (const filePath of files) {
+  for (const filePath of toIndex) {
     const sourceSystem = detectSource(filePath);
     if (sourceSystem === "other") continue;
     const docs = await loadFile(filePath, sourceSystem);
@@ -238,10 +275,11 @@ export async function reindexFromDisk(sources?: SourceName[]): Promise<{
         })
     );
     const splits = await splitter.splitDocuments(cleaned);
-    // Include file mtime so webhook-updated issue files get fresh embeddings
-    const base = path.basename(filePath).replace(/\W+/g, "_");
+    const rel = path
+      .relative(QA_DOCS_DIR, filePath)
+      .replace(/[^\w./-]+/g, "_");
     const mtime = Math.floor(fs.statSync(filePath).mtimeMs);
-    const cacheKey = `agentic-${sourceSystem}-${base}-m${mtime}`;
+    const cacheKey = `${EMBEDDING_MODEL}-d${EMBEDDING_DIM}-${sourceSystem}-${rel}-m${mtime}`;
     const n = await addDocumentsCached(
       store,
       embeddings,
@@ -259,7 +297,7 @@ export async function reindexFromDisk(sources?: SourceName[]): Promise<{
     `[ingest] indexed ${chunks} chunks → ${vectorBackendLabel()}`
   );
   return {
-    files: files.length,
+    files: toIndex.length,
     chunks,
     bySource,
   };

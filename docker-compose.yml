@@ -11,9 +11,15 @@ services:
     image: qdrant/qdrant:v1.13.2
     restart: unless-stopped
     ports:
-      - "6333:6333"
+      - "127.0.0.1:6333:6333"
     volumes:
       - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
   api:
     build: .
@@ -32,10 +38,11 @@ services:
       QA_ALLOW_INSECURE_WEBHOOK: "false"
       QA_REQUIRE_GROUNDING: "true"
     depends_on:
-      - qdrant
+      qdrant:
+        condition: service_healthy
     volumes:
       - qa_docs_data:/app/qa-docs
-      - qa_output_data:/app/qa-agentic-rag/qa-output
+      - qa_output_data:/app/QA_AI_agents/qa-output
     healthcheck:
       test:
         [

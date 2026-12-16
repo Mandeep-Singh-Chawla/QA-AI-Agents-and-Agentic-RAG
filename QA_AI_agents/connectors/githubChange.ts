@@ -15,7 +15,29 @@ export type ChangedFile = {
   deletions: number;
   changes: number;
   patch?: string;
+  /** Set when GitHub reports a rename. Coverage maps may still use the old path. */
+  previousFilename?: string;
 };
+
+function toChangedFile(f: {
+  filename?: string | null;
+  status?: string | null;
+  additions?: number | null;
+  deletions?: number | null;
+  changes?: number | null;
+  patch?: string | null;
+  previous_filename?: string | null;
+}): ChangedFile {
+  return {
+    filename: f.filename ?? "unknown",
+    status: f.status ?? "modified",
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    changes: f.changes ?? 0,
+    patch: truncatePatch(f.patch ?? undefined),
+    previousFilename: f.previous_filename || undefined,
+  };
+}
 
 export type DevChangeSet = {
   ok: boolean;
@@ -25,7 +47,15 @@ export type DevChangeSet = {
   htmlUrl: string;
   files: ChangedFile[];
   summary: string;
+  /** True when GitHub had more changed files than this payload includes. */
+  filesTruncated?: boolean;
   fromCache?: boolean;
+  /** When this payload was written to disk. */
+  cachedAt?: string;
+  /** Full SHA of the change head (PR head or latest commit). */
+  headSha?: string;
+  /** Full SHA of the parent or PR base. A coverage map at either revision can match. */
+  baseSha?: string;
 };
 
 function hasGithubToken(): boolean {
@@ -95,34 +125,61 @@ function readJsonCache(file: string): DevChangeSet | null {
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf-8"));
     if (!data?.files?.length) return null;
+    const cachedAt = typeof data.cachedAt === "string" ? data.cachedAt : undefined;
+    const ageMs = cachedAt ? Date.now() - Date.parse(cachedAt) : Number.NaN;
+    const ageNote = Number.isFinite(ageMs)
+      ? `, cached ${Math.max(0, Math.round(ageMs / 3_600_000))}h ago`
+      : ", no cachedAt";
     return {
       ok: true,
-      message: `Loaded cached change ${data.refLabel} (GitHub API unavailable)`,
+      message: `Loaded cached change ${data.refLabel}${ageNote} (GitHub API unavailable)`,
       repo: data.repo,
       refLabel: data.refLabel,
       htmlUrl: data.htmlUrl,
       files: data.files,
       summary: data.summary,
       fromCache: true,
+      cachedAt,
+      headSha: typeof data.headSha === "string" ? data.headSha : undefined,
+      baseSha: typeof data.baseSha === "string" ? data.baseSha : undefined,
     };
   } catch {
     return null;
   }
 }
 
+function cacheIsForPr(cached: DevChangeSet, prNumber: number): boolean {
+  return new RegExp(`\\bPR #${prNumber}\\b`).test(cached.refLabel);
+}
+
+const LATEST_CACHE_MAX_MS = 24 * 60 * 60 * 1000;
+
+function cacheAgeMs(cached: DevChangeSet): number | null {
+  if (!cached.cachedAt) return null;
+  const t = Date.parse(cached.cachedAt);
+  if (!Number.isFinite(t)) return null;
+  return Date.now() - t;
+}
+
 function loadCachedChange(prNumber?: number): DevChangeSet | null {
+  // A requested PR must hit that PR's cache. latest-change.json can be a
+  // different PR, and selecting tests for it would report ok for the wrong diff.
   if (prNumber) {
     const hit =
       readJsonCache(cacheJsonPath(`PR_${prNumber}`)) ??
       readJsonCache(
         path.join(legacyCacheDir(), `change-PR_${prNumber}.json`)
       );
-    if (hit) return hit;
+    return hit && cacheIsForPr(hit, prNumber) ? hit : null;
   }
-  return (
+  const latest =
     readJsonCache(path.join(cacheDir(), "latest-change.json")) ??
-    readJsonCache(path.join(legacyCacheDir(), "latest-change.json"))
-  );
+    readJsonCache(path.join(legacyCacheDir(), "latest-change.json"));
+  if (!latest) return null;
+  const age = cacheAgeMs(latest);
+  // A checkout or an old "latest" file must not be treated as today's diff.
+  if (age == null || age < 0 || age > LATEST_CACHE_MAX_MS) return null;
+  return latest;
 }
 
 function truncatePatch(patch?: string, max = 1200): string | undefined {
@@ -210,16 +267,11 @@ async function fetchLatestCommits(
 
   if (!base || base === head) {
     const commit = await octokit.repos.getCommit({ owner, repo, ref: head });
-    const files: ChangedFile[] = (commit.data.files ?? [])
+    const allFiles = commit.data.files ?? [];
+    const files: ChangedFile[] = allFiles
       .slice(0, maxFiles)
-      .map((f) => ({
-        filename: f.filename ?? "unknown",
-        status: f.status ?? "modified",
-        additions: f.additions ?? 0,
-        deletions: f.deletions ?? 0,
-        changes: f.changes ?? 0,
-        patch: truncatePatch(f.patch),
-      }));
+      .map((f) => toChangedFile(f));
+    const filesTruncated = allFiles.length > files.length;
     const summary = formatCommitSummary(
       owner,
       repo,
@@ -230,12 +282,15 @@ async function fetchLatestCommits(
     );
     return {
       ok: true,
-      message: `Loaded latest commit ${head.slice(0, 7)} (${files.length} files)`,
+      message: `Loaded latest commit ${head.slice(0, 7)} (${files.length} files${filesTruncated ? ", file list truncated" : ""})`,
+      filesTruncated,
       repo: `${owner}/${repo}`,
       refLabel: head.slice(0, 7),
       htmlUrl: commit.data.html_url,
       files,
       summary,
+      headSha: head,
+      baseSha: commit.data.parents?.[0]?.sha,
     };
   }
 
@@ -245,16 +300,11 @@ async function fetchLatestCommits(
     base,
     head,
   });
-  const files: ChangedFile[] = (compare.data.files ?? [])
+  const allFiles = compare.data.files ?? [];
+  const files: ChangedFile[] = allFiles
     .slice(0, maxFiles)
-    .map((f) => ({
-      filename: f.filename ?? "unknown",
-      status: f.status ?? "modified",
-      additions: f.additions ?? 0,
-      deletions: f.deletions ?? 0,
-      changes: f.changes ?? 0,
-      patch: truncatePatch(f.patch),
-    }));
+    .map((f) => toChangedFile(f));
+  const filesTruncated = allFiles.length > files.length;
   const summary = formatCommitSummary(
     owner,
     repo,
@@ -265,21 +315,58 @@ async function fetchLatestCommits(
   );
   return {
     ok: true,
-    message: `Compared latest commits (${files.length} files)`,
+    message: `Compared latest commits (${files.length} files${filesTruncated ? ", file list truncated" : ""})`,
+    filesTruncated,
     repo: `${owner}/${repo}`,
     refLabel: `${base.slice(0, 7)}...${head.slice(0, 7)}`,
     htmlUrl: compare.data.html_url,
     files,
     summary,
+    headSha: head,
+    baseSha: base,
   };
+}
+
+async function listPullRequestFiles(
+  octokit: ReturnType<typeof getOctokit>,
+  owner: string,
+  repo: string,
+  pullNumber: number,
+  maxFiles: number
+): Promise<{ files: ChangedFile[]; truncated: boolean }> {
+  const files: ChangedFile[] = [];
+  let page = 1;
+  let truncated = false;
+  while (files.length < maxFiles && page <= 10) {
+    const res = await octokit.pulls.listFiles({
+      owner,
+      repo,
+      pull_number: pullNumber,
+      per_page: 100,
+      page,
+    });
+    if (!res.data.length) break;
+    const room = maxFiles - files.length;
+    const take = res.data.slice(0, room);
+    files.push(...take.map((f) => toChangedFile(f)));
+    if (take.length < res.data.length) {
+      truncated = true;
+      break;
+    }
+    if (res.data.length < 100) break;
+    if (files.length >= maxFiles) {
+      truncated = true;
+      break;
+    }
+    page += 1;
+  }
+  return { files, truncated };
 }
 
 /** Load PR files or latest commits' file changes from DEV_REPO. */
 export async function fetchDevChangeSet(opts?: {
   prOrUrl?: string;
   maxFiles?: number;
-  /** If PR fetch fails (e.g. rate limit), try latest default-branch commits. */
-  fallbackToLatest?: boolean;
 }): Promise<DevChangeSet> {
   const parsed = parsePrRef(opts?.prOrUrl);
   let owner = parsed.owner;
@@ -305,8 +392,7 @@ export async function fetchDevChangeSet(opts?: {
       summary: "",
     };
   }
-  const maxFiles = opts?.maxFiles ?? 40;
-  const fallbackToLatest = opts?.fallbackToLatest !== false;
+  const maxFiles = opts?.maxFiles ?? 100;
   const octokit = getOctokit();
 
   try {
@@ -316,20 +402,15 @@ export async function fetchDevChangeSet(opts?: {
         repo,
         pull_number: parsed.prNumber,
       });
-      const filesRes = await octokit.pulls.listFiles({
+      const listed = await listPullRequestFiles(
+        octokit,
         owner,
         repo,
-        pull_number: parsed.prNumber,
-        per_page: maxFiles,
-      });
-      const files: ChangedFile[] = filesRes.data.map((f) => ({
-        filename: f.filename,
-        status: f.status,
-        additions: f.additions,
-        deletions: f.deletions,
-        changes: f.changes,
-        patch: truncatePatch(f.patch),
-      }));
+        parsed.prNumber,
+        maxFiles
+      );
+      const files = listed.files;
+      const filesTruncated = listed.truncated;
       const summary = [
         `# Dev change set — ${owner}/${repo} PR #${parsed.prNumber}`,
         ``,
@@ -355,12 +436,15 @@ export async function fetchDevChangeSet(opts?: {
 
       const result: DevChangeSet = {
         ok: true,
-        message: `Loaded PR #${parsed.prNumber} with ${files.length} file(s)`,
+        message: `Loaded PR #${parsed.prNumber} with ${files.length} file(s)${filesTruncated ? " (file list truncated)" : ""}`,
+        filesTruncated,
         repo: `${owner}/${repo}`,
         refLabel: `PR #${parsed.prNumber}`,
         htmlUrl: pr.data.html_url,
         files,
         summary,
+        headSha: pr.data.head.sha,
+        baseSha: pr.data.base.sha,
       };
       writeChangeCache(result);
       return result;
@@ -379,23 +463,6 @@ export async function fetchDevChangeSet(opts?: {
           `${cached.message}. ` +
           (rateLimited ? rateLimitHint() : String((e as Error)?.message ?? e)),
       };
-    }
-
-    if (rateLimited && parsed.prNumber && fallbackToLatest) {
-      try {
-        const latest = await fetchLatestCommits(owner, repo, maxFiles);
-        if (latest.ok) {
-          writeChangeCache(latest);
-          return {
-            ...latest,
-            message:
-              `PR #${parsed.prNumber} unavailable (${rateLimitHint()}). ` +
-              `Fell back to latest default-branch commits instead.`,
-          };
-        }
-      } catch {
-        /* fall through */
-      }
     }
 
     return {

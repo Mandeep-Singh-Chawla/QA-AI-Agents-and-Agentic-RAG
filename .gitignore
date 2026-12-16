@@ -12,3 +12,6 @@ qa-docs/cache/
 # Live sync caches (recreated by POST /sync, webhooks, connectors)
 qa-docs/jira/live/
 qa-docs/github/live/
+
+# LangGraph API
+.langgraph_api

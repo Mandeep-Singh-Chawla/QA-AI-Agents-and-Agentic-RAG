@@ -1,6 +1,6 @@
 # QA docs (RAG source)
 
-Knowledge base ingested by `qa-agentic-rag`. Organized by enterprise source:
+Knowledge base ingested by `QA_AI_agents`. Organized by enterprise source:
 
 ```text
 qa-docs/

@@ -23,10 +23,11 @@ cli.ts              # Terminal entry
 langgraphServer.ts  # LangGraph Studio graph entry
 core/               # config, tracing, guardrails, orchestrator
 rag/                # ingest, retrieval, vector store
-agents/             # AI agents (RAG source, Jira TC, coverage, test selection)
+agents/             # Agentic_RAG, TestCase_Design_JIRA, Predictive_Defect_Analysis, Risk_Based_Testing, Selective_Regression
+tests/              # unit tests for those agents and the defect parser
 connectors/         # Jira, GitHub, Confluence, Xray, defects, …
-lib/                # Logger, retry, HTTP security, embed cache
-eval/               # Smoke checks
+lib/                # Logger, retry, HTTP security, embedding cache
+smoke/              # Production health checks (no model call)
 ```
 
 ## Config

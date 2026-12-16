@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Package root (`qa-agentic-rag/`), not this `core/` folder. */
+/** Package root (`QA_AI_agents/`), not this `core/` folder. */
 export const PKG_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   ".."
@@ -59,7 +59,7 @@ export function assertProductionConfig(): void {
 }
 
 /**
- * Docs folder: prefer `qa-agentic-rag/qa-docs` (standalone repo),
+ * Docs folder: prefer `QA_AI_agents/qa-docs` (standalone repo),
  * else parent `qa-docs` (monorepo layout).
  */
 function resolveQaDocsDir(): string {
@@ -106,6 +106,10 @@ export const RERANK_ENABLED =
 export const SOURCE_LLM_ENABLED =
   (process.env.QA_SOURCE_LLM ?? "false").toLowerCase() === "true";
 
+/** Set QA_IMPACT_LLM=false to skip the optional re-rank / strategy call. */
+export const IMPACT_LLM_ENABLED =
+  (process.env.QA_IMPACT_LLM ?? "true").toLowerCase() !== "false";
+
 /** Max sources to fan-out to (free-tier friendly). */
 export const MAX_SOURCES = Number(process.env.QA_MAX_SOURCES ?? 2);
 
@@ -117,6 +121,12 @@ export const AUTOMATION_REPOS: string[] = (process.env.AUTOMATION_REPOS ?? "")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+
+/**
+ * Optional JSON file mapping automated tests to the source files they cover
+ * (from coverage or tracing tools). See README "Change-impact".
+ */
+export const COVERAGE_MAP_PATH = process.env.QA_COVERAGE_MAP?.trim() || "";
 
 /**
  * Vector DB backend:

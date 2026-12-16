@@ -27,7 +27,7 @@ For your team’s Jira/GitHub, fill the live-API section in `.env` (see below).
 | Docker (API + Qdrant) | fill `.env` → `npm run qa:docker:up` |
 | Smoke test (server must be up) | `npm run qa:smoke` |
 
-Production deploy notes: [`qa-agentic-rag/PRODUCTION.md`](./qa-agentic-rag/PRODUCTION.md).
+Production deploy notes: [`QA_AI_agents/PRODUCTION.md`](./QA_AI_agents/PRODUCTION.md).
 
 ## Configure your team’s GitHub repos (new joiners)
 
@@ -59,7 +59,7 @@ That creates local `qa-docs/github/live/` (gitignored). More detail: [`qa-docs/g
 |------------|------------|-------------|
 | **Required** — Gemini LLM + embeddings | `GOOGLE_API_KEY` | https://aistudio.google.com/apikey |
 | Optional — LangSmith tracing | `LANGSMITH_API_KEY` | https://smith.langchain.com/settings |
-| Optional — GitHub sync / PR diffs | `GITHUB_TOKEN` | https://github.com/settings/tokens *(classic; `public_repo` or `repo`)* |
+| Optional — GitHub sync / PR diffs | `GITHUB_TOKEN` | https://github.com/settings/personal-access-tokens *(fine-grained, read-only Contents and Pull requests)* |
 | Optional — Jira / Confluence | `JIRA_API_TOKEN` | https://id.atlassian.com/manage-profile/security/api-tokens |
 | Optional — Xray Cloud | `XRAY_CLIENT_ID`, `XRAY_CLIENT_SECRET` | Jira → **Apps** → **Xray** → **API Keys** ([Xray Cloud docs](https://docs.getxray.app/display/XRAYCLOUD/Authentication+-+REST+API+v2)) |
 | Optional — Qdrant Cloud | `QDRANT_URL`, `QDRANT_API_KEY` | https://cloud.qdrant.io |
@@ -70,7 +70,7 @@ Also set (no key page): `GITHUB_USER`, `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_PROJ
 
 ```text
 qa-docs/            # RAG knowledge base (Jira / GitHub / Confluence / Xray)
-qa-agentic-rag/     # App code (server, orchestrator, connectors, agents)
+QA_AI_agents/     # App code (server, orchestrator, connectors, agents)
 scripts/            # Install helpers (e.g. Qdrant Node patch)
 Dockerfile          # Production image
 docker-compose.yml  # API + Qdrant
@@ -84,7 +84,7 @@ Seed markdown under `qa-docs/` is for demos. `qa-docs/*/live/` is runtime sync o
 |--------|----------|
 | GitHub | `GITHUB_TOKEN`, `GITHUB_USER` (optional `GITHUB_REPO`) |
 | Jira / Confluence | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY` |
-| Change-impact | `DEV_REPO=owner/name`, `AUTOMATION_REPOS=owner/a,owner/b` |
+| Change-impact | `DEV_REPO=owner/name`, `AUTOMATION_REPOS=owner/a,owner/b`, optional `QA_COVERAGE_MAP` (manual hint, or JaCoCo / coverage.py / Istanbul JSON) |
 | Xray | `XRAY_CLIENT_ID`, `XRAY_CLIENT_SECRET` |
 
 ```bash
@@ -122,9 +122,9 @@ QDRANT_COLLECTION=qa_agentic
 | Enterprise pattern | This repo |
 |--------------------|-----------|
 | Webhooks / connectors | `qa-docs/<source>/` + `POST /ingest` / `/sync` |
-| HTTP API | `qa-agentic-rag/server.ts` |
+| HTTP API | `QA_AI_agents/server.ts` |
 | Orchestrator | `core/orchestrator.ts` |
-| AI agents | `agents/` (`ragSourceAgent`, `jiraTestCaseAgent`, `coverageOptimizerAgent`, `testSelectionAgent`) |
+| AI agents | Jira Requirements, GitHub Engineering, Confluence Specification, Xray Test Repository, Test Case Design, Defect Likelihood, Coverage Planning, Regression Selection |
 | RAG pipeline | `rag/` (ingest, retrieval, vectorStore) |
 | Guardrails | `core/guardrails.ts` |
 | Vector store | memory or Qdrant |

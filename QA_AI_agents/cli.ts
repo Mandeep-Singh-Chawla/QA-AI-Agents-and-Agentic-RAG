@@ -1,8 +1,8 @@
 /**
  * CLI entry for Case 2 without starting the HTTP server.
  *
- *   npx tsx qa-agentic-rag/cli.ts "Generate login lockout test cases"
- *   npx tsx qa-agentic-rag/cli.ts "What coverage gaps exist for login?"
+ *   npx tsx QA_AI_agents/cli.ts "Generate login lockout test cases"
+ *   npx tsx QA_AI_agents/cli.ts "What coverage gaps exist for login?"
  *
  * Do NOT run core/orchestrator.ts directly — this file (or server.ts) is the entrypoint.
  */

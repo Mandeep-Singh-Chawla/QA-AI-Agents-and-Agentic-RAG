@@ -50,8 +50,63 @@ async function resetQdrantCollection(): Promise<void> {
   }
 }
 
+/** Delete one source's points. Other sources in the collection stay. */
+export async function deleteQdrantSources(sources: string[]): Promise<void> {
+  if (VECTOR_BACKEND !== "qdrant" || !sources.length) return;
+  const client = qdrantClient();
+  try {
+    const existsRes = await client.collectionExists(QDRANT_COLLECTION);
+    const exists =
+      typeof existsRes === "boolean"
+        ? existsRes
+        : Boolean((existsRes as { exists?: boolean })?.exists);
+    if (!exists) return;
+    for (const source of sources) {
+      await client.delete(QDRANT_COLLECTION, {
+        wait: true,
+        filter: {
+          must: [{ key: "metadata.sourceSystem", match: { value: source } }],
+        },
+      });
+    }
+  } catch (e) {
+    console.warn(
+      "[qdrant] source delete:",
+      e instanceof Error ? e.message : e
+    );
+  }
+}
+
+/** Open the collection for indexing. Creates it when missing. Does not delete points. */
+export async function openIndexStore(
+  embeddings: Embeddings
+): Promise<QaVectorStore> {
+  if (VECTOR_BACKEND === "qdrant") {
+    const client = qdrantClient();
+    const existsRes = await client.collectionExists(QDRANT_COLLECTION);
+    const exists =
+      typeof existsRes === "boolean"
+        ? existsRes
+        : Boolean((existsRes as { exists?: boolean })?.exists);
+    if (exists) {
+      return QdrantVectorStore.fromExistingCollection(embeddings, {
+        client,
+        collectionName: QDRANT_COLLECTION,
+      });
+    }
+    return new QdrantVectorStore(embeddings, {
+      client,
+      collectionName: QDRANT_COLLECTION,
+      collectionConfig: {
+        vectors: { size: EMBEDDING_DIM, distance: "Cosine" },
+      },
+    });
+  }
+  return new MemoryVectorStore(embeddings);
+}
+
 /**
- * Create a fresh vector store for (re)indexing.
+ * Create a fresh vector store for a full reindex.
  * memory: new empty store
  * qdrant: reset collection then open store
  */

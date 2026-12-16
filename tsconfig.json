@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["qa-agentic-rag/**/*.ts"]
+  "include": ["QA_AI_agents/**/*.ts"]
 }

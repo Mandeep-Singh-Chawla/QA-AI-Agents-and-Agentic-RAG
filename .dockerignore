@@ -15,7 +15,7 @@ qa-docs/github/live
 /README.md
 /ARCHITECTURE.md
 /docs
-qa-agentic-rag/README.md
-qa-agentic-rag/PRODUCTION.md
+QA_AI_agents/README.md
+QA_AI_agents/PRODUCTION.md
 .cursor
 agent-transcripts

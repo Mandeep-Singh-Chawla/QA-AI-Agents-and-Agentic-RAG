@@ -15,7 +15,7 @@ RUN useradd --system --uid 10001 --create-home qaapp
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY scripts ./scripts
-COPY qa-agentic-rag ./qa-agentic-rag
+COPY QA_AI_agents ./QA_AI_agents
 COPY qa-docs ./qa-docs
 
 RUN chown -R qaapp:qaapp /app
@@ -25,4 +25,4 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["npx", "tsx", "qa-agentic-rag/server.ts"]
+CMD ["npx", "tsx", "QA_AI_agents/server.ts"]

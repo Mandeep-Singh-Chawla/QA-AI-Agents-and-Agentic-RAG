@@ -11,7 +11,7 @@ Shareable architecture for leaders and QA teams.
 
 | Layer | Implementation |
 |-------|----------------|
-| HTTP API | Node.js — `qa-agentic-rag/server.ts` |
+| HTTP API | Node.js — `QA_AI_agents/server.ts` |
 | Knowledge base | `qa-docs/` (Jira, GitHub, Confluence, Xray) |
 | Embeddings | **Gemini** `gemini-embedding-001` |
 | Vector database | **Qdrant** |
@@ -24,29 +24,29 @@ Shareable architecture for leaders and QA teams.
 
 ---
 
-## Agents & tools (names match the code)
+## Agents
 
-### Source agents — Case 2 (RAG from Qdrant)
+Names describe the job. File names and tool ids are unchanged.
 
-Implemented in `agents/ragSourceAgent.ts` via `runSourceAgent` for each source:
+### Agentic RAG — Case 2 (one run per source, `agents/Agentic_RAG.ts`)
 
-| Agent | Source |
+| Agent | Reads |
 |-------|--------|
-| **Jira Agent** | `jira` |
-| **GitHub Agent** | `github` |
-| **Confluence Agent** | `confluence` |
-| **Xray Agent** | `xray` |
+| **Jira Requirements Agent** | Stories, acceptance criteria, ticket constraints |
+| **GitHub Engineering Agent** | API contracts, status codes, engineering notes |
+| **Confluence Specification Agent** | Product requirements, acceptance criteria, UX rules |
+| **Xray Test Repository Agent** | Existing tests, coverage gaps, regression risks |
 
-### Live / impact agents — Case 3
+### Change and design agents — Case 3
 
-All agents live under `qa-agentic-rag/agents/`.
-
-| Name on diagram | Implementation |
-|-----------------|----------------|
-| **Live Jira and GitHub Q&A** | `list_jira_issues`, `list_github_repos` (connectors + Studio tools) |
-| **Generate Jira Test Cases** | `agents/jiraTestCaseAgent.ts` |
-| **Optimize test coverage using code changes and historic defects** | `agents/coverageOptimizerAgent.ts` |
-| **Select automated tests for a PR/diff** | `agents/testSelectionAgent.ts` |
+| Agent | What it does | File |
+|-------|----------------|------|
+| **Live Jira Board** | Lists live Jira issues | `list_jira_issues` |
+| **Live GitHub Catalog** | Lists live GitHub repositories | `list_github_repos` |
+| **Test Case Design Agent** | Writes Given/When/Then cases for one Jira key | `agents/TestCase_Design_JIRA.ts` |
+| **Defect Likelihood Agent** | High, Medium, or Low by area from past defects and this diff | `agents/Predictive_Defect_Analysis.ts` |
+| **Risk-based testing** | Deep, moderate, smoke, or skip by area | `agents/Risk_Based_Testing.ts` |
+| **Selective regression** | Chooses which existing automated tests to run | `agents/Selective_Regression.ts` |
 
 Live APIs used here are primarily **Jira** and **GitHub**. Confluence/Xray are ingested in Case 1 and retrieved as source agents in Case 2.
 
@@ -65,7 +65,7 @@ Webhook / Sync / Ingest → HTTP API → Connectors (Jira, GitHub, Confluence, X
 
 ```text
 LangSmith Studio → Guardrails → Orchestrator
-→ Source Agents (Jira / GitHub / Confluence / Xray)
+→ Retrieval agents (Jira Requirements, GitHub Engineering, Confluence Specification, Xray Test Repository)
 → Qdrant (similarity search + context)
 → Gemini Flash → Guardrails → Answer + Sources
 ```
@@ -75,11 +75,9 @@ LangSmith Studio → Guardrails → Orchestrator
 ```text
 LangSmith Studio → Guardrails → Orchestrator
 → Live / Impact Tools
-     (Live Jira and GitHub Q&A,
-      Generate Jira Test Cases,
-      Optimize test coverage using code changes and historic defects,
-      Select automated tests for a PR/diff)
-→ Live REST APIs (Jira, GitHub)
+     (Live Jira Board, Live GitHub Catalog,
+      Test Case Design, Defect Likelihood,
+      Coverage Planning, Regression Selection)
 → Gemini Flash → Guardrails → Answer + Sources
 ```
 
@@ -97,7 +95,7 @@ flowchart TB
     S2[LangSmith Studio] --> G2[Guardrails]
     G2 --> O2[Orchestrator]
     O2 --> SA[Source Agents: Jira GitHub Confluence Xray]
-    SA --> Q2[(Qdrant)]
+    O2 --> SA[Jira Requirements · GitHub Engineering · Confluence Specification · Xray Test Repository]
     Q2 --> L2[Gemini Flash]
     L2 --> A2[Answer + Sources]
   end
@@ -106,7 +104,7 @@ flowchart TB
     S3[LangSmith Studio] --> G3[Guardrails]
     G3 --> O3[Orchestrator]
     O3 --> LT[Live Jira/GitHub Q&A · Generate Jira Test Cases · Optimize coverage · Select tests for PR/diff]
-    LT --> APIs[Jira + GitHub APIs]
+    O3 --> LT[Live Jira Board · Live GitHub Catalog · Test Case Design · Defect Likelihood · Coverage Planning · Regression Selection]
     APIs --> L3[Gemini Flash]
     L3 --> A3[Answer + Sources]
   end
@@ -118,6 +116,6 @@ flowchart TB
 
 1. **Three paths** — push to Qdrant; retrieve from Qdrant (RAG); retrieve via live Jira/GitHub tools.  
 2. **Source agents** — Jira, GitHub, Confluence, Xray (vector RAG).  
-3. **Live tools** — Jira/GitHub Q&A, generate test cases, optimize coverage from changes + defects, select tests for a PR/diff.  
-4. **Stack** — TypeScript, LangChain, LangSmith Studio, Gemini, Qdrant.  
-5. **Production notes** — `qa-agentic-rag/PRODUCTION.md`.
+2. **Retrieval agents** — Jira Requirements, GitHub Engineering, Confluence Specification, Xray Test Repository.  
+3. **Change and design agents** — Test Case Design, Defect Likelihood, Coverage Planning, Regression Selection, plus the live Jira board and GitHub catalog.  
+5. **Production notes** — `QA_AI_agents/PRODUCTION.md`.
