@@ -5,6 +5,7 @@
  * reads files from qa-docs/<source>/ and indexes them with source metadata.
  * Jira issue webhooks call processJiraWebhook() → disk upsert + reindex.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
@@ -279,7 +280,11 @@ async function reindexFromDiskUnlocked(sources?: SourceName[]): Promise<{
       .relative(QA_DOCS_DIR, filePath)
       .replace(/[^\w./-]+/g, "_");
     const mtime = Math.floor(fs.statSync(filePath).mtimeMs);
-    const cacheKey = `${EMBEDDING_MODEL}-d${EMBEDDING_DIM}-${sourceSystem}-${rel}-m${mtime}`;
+    const contentHash = createHash("sha256")
+      .update(splits.map((split) => split.pageContent).join("\n"))
+      .digest("hex")
+      .slice(0, 16);
+    const cacheKey = `v2-${EMBEDDING_MODEL}-d${EMBEDDING_DIM}-${sourceSystem}-${rel}-m${mtime}-${contentHash}`;
     const n = await addDocumentsCached(
       store,
       embeddings,

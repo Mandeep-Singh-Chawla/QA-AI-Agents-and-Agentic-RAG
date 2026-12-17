@@ -1,3 +1,5 @@
+import { isSafeJiraIssueKey } from "../connectors/jira";
+
 const GROUNDING_STOP = new Set([
   "the",
   "a",
@@ -41,18 +43,6 @@ const GROUNDING_STOP = new Set([
   "result",
 ]);
 
-const NOT_JIRA_PROJECT = new Set([
-  "UTF",
-  "SHA",
-  "ISO",
-  "RFC",
-  "AES",
-  "MD",
-  "CVE",
-  "IEEE",
-  "BASE",
-]);
-
 function significantTokens(text: string): string[] {
   return text
     .toLowerCase()
@@ -81,9 +71,7 @@ export function caseIsGrounded(
 export function extractJiraIssueKey(query: string): string | undefined {
   for (const m of query.matchAll(/\b([A-Z][A-Z0-9]{1,9}-\d+)\b/gi)) {
     const key = m[1].toUpperCase();
-    const project = key.slice(0, key.lastIndexOf("-"));
-    if (NOT_JIRA_PROJECT.has(project)) continue;
-    if (!/^[A-Z]{2,}/.test(project)) continue;
+    if (!isSafeJiraIssueKey(key)) continue;
     return key;
   }
   return undefined;

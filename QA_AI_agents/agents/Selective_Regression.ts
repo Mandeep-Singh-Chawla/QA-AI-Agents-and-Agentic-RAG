@@ -111,17 +111,27 @@ type FileKind =
   | "build";
 type AreaSource = "path" | "line" | "config" | "weak";
 
-const DOCS_RE =
-  /(^|\/)(docs?|documentation)\/|\.(md|mdx|rst|txt|adoc|cff)$|(^|\/)(readme|changelog|license|contributing|codeowners|authors)(\.[a-z0-9]+)?$/i;
+const DOC_DIR_RE = /(^|\/)(docs?|documentation)\//i;
+const DOC_EXT_RE = /\.(md|mdx|rst|adoc|cff)$/i;
+const DOC_NAME_RE =
+  /^(readme|changelog|license|contributing|codeowners|authors)(\.(md|mdx|rst|txt|adoc|cff))?$/i;
 
-/** True when the path is a doc, not a code file whose name merely contains "readme" or "license". */
+/**
+ * A doc path is a docs folder, a documentation extension, or a doc basename
+ * such as README.md or LICENSE. Code names (license.ts) and data files
+ * (orders.txt, CMakeLists.txt) are not docs.
+ */
 export function isDocsPath(filename: string): boolean {
-  return DOCS_RE.test(filename.replace(/\\/g, "/"));
+  const normalized = filename.replace(/\\/g, "/");
+  const base = normalized.split("/").pop() ?? normalized;
+  if (DOC_NAME_RE.test(base)) return true;
+  if (DOC_DIR_RE.test(normalized)) return true;
+  return DOC_EXT_RE.test(base);
 }
 const CI_RE =
   /(^|\/)(\.github|\.circleci|\.gitlab)\/|(^|\/)(\.gitlab-ci\.ya?ml|Jenkinsfile|azure-pipelines\.ya?ml|\.travis\.ya?ml)$|(^|\/)\.(editorconfig|gitignore|gitattributes|prettierrc[^/]*|eslintrc[^/]*|prettierignore|eslintignore)$/i;
 const BUILD_RE =
-  /(^|\/)(pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|Pipfile(\.lock)?|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|Dockerfile|docker-compose[^/]*\.ya?ml)$/i;
+  /(^|\/)(pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*\.txt|CMakeLists\.txt|pyproject\.toml|poetry\.lock|Pipfile(\.lock)?|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|Dockerfile|docker-compose[^/]*\.ya?ml)$/i;
 const ASSET_RE = /\.(png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|mp[34])$/i;
 const STYLE_RE = /\.(css|scss|sass|less)$/i;
 const TEST_KIND_RE =
@@ -133,7 +143,7 @@ const TEST_CONFIG_RE =
 const I18N_RE =
   /(^|\/)(i18n|locales?|l10n)\/|(^|\/)messages([._-][^/]*)?\.properties$/i;
 
-function fileKind(filename: string): FileKind {
+export function classifyFile(filename: string): FileKind {
   if (CI_RE.test(filename)) return "ci";
   if (BUILD_RE.test(filename)) return "build";
   if (ASSET_RE.test(filename)) return "asset";
@@ -296,7 +306,7 @@ function profileChange(change: DevChangeSet): ChangeProfile {
   };
 
   for (const f of change.files) {
-    const kind = fileKind(f.filename);
+    const kind = classifyFile(f.filename);
     if (kind === "build") profile.buildFiles.push(f.filename);
     if (kind === "docs" || kind === "ci" || kind === "asset") {
       profile.ignoredFiles.push(f.filename);
@@ -1810,5 +1820,5 @@ export const __test = {
   confidenceFor,
   diffLines,
   priorityFor,
-  fileKind,
+  fileKind: classifyFile,
 };

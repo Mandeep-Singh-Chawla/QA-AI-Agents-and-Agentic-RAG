@@ -212,7 +212,7 @@ export function predictFromChange(
   }
   if (scored.predictions.every((p) => p.recentDefectCount === 0)) {
     notes.push(
-      "Recency raises a score only when a defect has an updated date inside 90 days."
+      "Recency raises a score only when a defect has a created date inside 90 days."
     );
   }
 

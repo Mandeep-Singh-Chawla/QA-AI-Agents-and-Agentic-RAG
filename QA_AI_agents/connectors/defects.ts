@@ -85,7 +85,11 @@ export function parseLocalDefectMarkdown(text: string, file: string): HistoricDe
     const lines = chunk.trim().split("\n");
     const header = lines[0] ?? "";
     const keyMatch = header.match(/^([A-Z]+-\d+)/);
-    const key = keyMatch?.[1] ?? `LOCAL-${out.length + 1}`;
+    const stem =
+      path
+        .basename(file, path.extname(file))
+        .replace(/[^A-Za-z0-9]+/g, "") || "file";
+    const key = keyMatch?.[1] ?? `LOCAL-${stem}-${out.length + 1}`;
     const summary = header.replace(/^[A-Z]+-\d+:\s*/, "").trim() || header;
     const body = lines.join("\n");
     const created = body.match(/(?:created|date):\s*(.+)$/im)?.[1]?.trim();

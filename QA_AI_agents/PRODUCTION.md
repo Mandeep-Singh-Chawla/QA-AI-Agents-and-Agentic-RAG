@@ -49,7 +49,9 @@ npm run qa:smoke
 
 4. Point Jira webhook at your **stable HTTPS** URL (Load Balancer / Cloudflare Tunnel named tunnel / ngrok reserved domain):
 
-`https://<host>/webhooks/jira?secret=<JIRA_WEBHOOK_SECRET>`
+`https://<host>/webhooks/jira` with header `X-Webhook-Secret: <JIRA_WEBHOOK_SECRET>`
+
+Do not put the webhook secret in the URL. Query strings are written to access logs.
 
 Ephemeral `trycloudflare.com` URLs are **not** production.
 

@@ -12,6 +12,15 @@ test("severity line is read as written", () => {
   assert.equal(severityFromText("the word severity appears"), "Medium");
 });
 
+test("defects without a key stay unique across files", () => {
+  const text = "## Login failed\n- Severity: High\n";
+  const first = parseLocalDefectMarkdown(text, "/tmp/auth-bugs.md");
+  const second = parseLocalDefectMarkdown(text, "/tmp/payment-bugs.md");
+  assert.equal(first[0]?.key, "LOCAL-authbugs-1");
+  assert.equal(second[0]?.key, "LOCAL-paymentbugs-1");
+  assert.notEqual(first[0]?.key, second[0]?.key);
+});
+
 test("seed defect file keeps High and Medium", () => {
   const file = path.join(
     process.cwd(),

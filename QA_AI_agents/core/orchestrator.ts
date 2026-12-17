@@ -97,7 +97,7 @@ const answerSchema = z.object({
 });
 
 export type OrchestratorResponse = {
-  intent: z.infer<typeof routeSchema>["intent"];
+  intent: z.infer<typeof routeSchema>["intent"] | "optimize_coverage";
   routedTo: SourceName[];
   routeReasoning: string;
   agentResults: AgentResult[];
@@ -224,7 +224,6 @@ function isDevImpactQuery(query: string): boolean {
   const q = query.toLowerCase();
   if (isPredictiveDefectQuery(query) || isOptimizeCoverageQuery(query)) return false;
   return (
-    /\bdeepeval\b/.test(q) ||
     /\brisk[- ]based\b/.test(q) ||
     /\b(selective|selected)\b.*\b(test|regression)\b/.test(q) ||
     /\b(test|regression)\b.*\b(selective|selected|impact)\b/.test(q) ||
@@ -467,7 +466,7 @@ async function runOrchestratorCore(
       : opt.message;
 
     return {
-      intent: "generate_test_cases",
+      intent: "optimize_coverage",
       routedTo: ["jira", "github"],
       routeReasoning:
         "Historic defects + dev diff → risk-optimized coverage (bypass generic RAG)",
@@ -758,10 +757,14 @@ async function runOrchestratorCore(
     try {
       agentResults.push(await runSourceAgent(store, source, query));
     } catch (e) {
+      console.warn(
+        `[orchestrator] ${source} failed:`,
+        e instanceof Error ? e.message : e
+      );
       agentResults.push({
         agent: source,
         name: source,
-        summary: `This source failed: ${e instanceof Error ? e.message : String(e)}`,
+        summary: "This source could not be searched.",
         chunks: [],
         citations: [],
       });

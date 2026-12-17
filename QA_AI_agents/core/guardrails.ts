@@ -114,6 +114,7 @@ const PII_PATTERNS: { name: string; re: RegExp }[] = [
 
 const INTENTS_REQUIRING_GROUNDING = new Set([
   "generate_test_cases",
+  "optimize_coverage",
   "explain_requirements",
   "find_coverage_gaps",
   "api_contract_check",
@@ -566,8 +567,17 @@ export function checkApiAuth(
   };
 }
 
+function webhookSecretMatches(provided: string | undefined, secret: string): boolean {
+  const candidate = (provided ?? "").trim();
+  if (!candidate) return false;
+  const left = Buffer.from(candidate);
+  const right = Buffer.from(secret);
+  if (left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
 export function checkWebhookSecret(
-  provided: { querySecret?: string; headerSecret?: string; bearer?: string },
+  provided: { headerSecret?: string; bearer?: string },
   opts?: { client?: string }
 ): { ok: boolean; reason?: string } {
   const secret = (process.env.JIRA_WEBHOOK_SECRET ?? "").trim();
@@ -594,9 +604,8 @@ export function checkWebhookSecret(
     };
   }
   const ok =
-    provided.querySecret === secret ||
-    provided.headerSecret === secret ||
-    provided.bearer === secret;
+    webhookSecretMatches(provided.headerSecret, secret) ||
+    webhookSecretMatches(provided.bearer, secret);
   writeAudit({
     stage: "webhook",
     action: ok ? "allow" : "block",

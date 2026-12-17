@@ -297,10 +297,6 @@ const server = http.createServer(async (req, res) => {
         : "";
       const wh = checkWebhookSecret(
         {
-          querySecret:
-            url.searchParams.get("secret") ??
-            url.searchParams.get("token") ??
-            undefined,
           headerSecret: String(
             req.headers["x-webhook-secret"] ??
               req.headers["x-jira-webhook-secret"] ??

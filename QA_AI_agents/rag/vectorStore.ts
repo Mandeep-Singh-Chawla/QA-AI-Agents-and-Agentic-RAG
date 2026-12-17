@@ -43,10 +43,9 @@ async function resetQdrantCollection(): Promise<void> {
       console.log(`[qdrant] deleted collection ${QDRANT_COLLECTION}`);
     }
   } catch (e) {
-    console.warn(
-      "[qdrant] reset collection:",
-      e instanceof Error ? e.message : e
-    );
+    const message = e instanceof Error ? e.message : String(e);
+    console.warn("[qdrant] reset collection:", message);
+    throw new Error(`Qdrant collection reset failed: ${message}`);
   }
 }
 
@@ -70,10 +69,9 @@ export async function deleteQdrantSources(sources: string[]): Promise<void> {
       });
     }
   } catch (e) {
-    console.warn(
-      "[qdrant] source delete:",
-      e instanceof Error ? e.message : e
-    );
+    const message = e instanceof Error ? e.message : String(e);
+    console.warn("[qdrant] source delete:", message);
+    throw new Error(`Qdrant source delete failed: ${message}`);
   }
 }
 

@@ -22,7 +22,7 @@ import {
   type DevChangeSet,
 } from "../connectors/githubChange";
 import {
-  isDocsPath,
+  classifyFile,
   selectTestsForDevChange,
   type SelectedTest,
 } from "./Selective_Regression";
@@ -89,7 +89,7 @@ export function areasFromChange(change: DevChangeSet): Set<string> {
   const areas = new Set<string>();
   for (const f of change.files) {
     // Don't treat repo folder name "deepeval" alone as evaluation logic change
-    if (isDocsPath(f.filename)) {
+    if (classifyFile(f.filename) === "docs") {
       areas.add("docs");
       continue;
     }
@@ -104,7 +104,7 @@ export function areasFromChange(change: DevChangeSet): Set<string> {
 export function isDocsOnlyChange(change: DevChangeSet): boolean {
   return (
     change.files.length > 0 &&
-    change.files.every((f) => isDocsPath(f.filename))
+    change.files.every((f) => classifyFile(f.filename) === "docs")
   );
 }
 
@@ -135,29 +135,48 @@ function overallFromPlans(
   return "Low";
 }
 
-function scoreAutomationForArea(
+function areaTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[\s/\\._]+/)
+      .map((word) => word.replace(/[^a-z0-9-]+/g, ""))
+      .filter(Boolean)
+  );
+}
+
+/** Match an area as a whole token. Short names such as "ui" must not match inside "build". */
+export function scoreAutomationForArea(
   test: AutomationTestEntry,
   area: string
 ): number {
+  const tokens = areaTokens(`${test.name} ${test.path} ${test.tags.join(" ")}`);
+  const areaToken = area.toLowerCase();
   const hay = `${test.name} ${test.path} ${test.tags.join(" ")}`.toLowerCase();
   let score = 0;
-  if (hay.includes(area.toLowerCase())) score += 8;
-  for (const t of test.tags) {
-    if (t.includes(area) || area.includes(t)) score += 4;
+  if (tokens.has(areaToken)) score += 8;
+  for (const tag of test.tags) {
+    if (tag.toLowerCase() === areaToken) score += 4;
   }
-  if (area === "api" && (test.framework === "restassured" || test.framework === "pytest")) score += 6;
-  if (area === "ui" && (test.framework === "selenium" || test.framework === "playwright")) score += 6;
-  if (area === "mobile" && test.framework === "appium") score += 6;
   if (
     (area === "auth" || area === "login") &&
-    /login|auth|lock/.test(hay)
+    /\b(login|auth|lock)\b/.test(hay)
   )
     score += 10;
-  if (area === "security" || area === "guard") {
-    if (/security|guard|auth|login/.test(hay)) score += 6;
-    if (test.framework === "restassured") score += 3;
-  }
-  if (test.tags.includes("smoke") && score > 0) score += 1;
+  if (
+    (area === "security" || area === "guard") &&
+    /\b(security|guard|auth|login)\b/.test(hay)
+  )
+    score += 6;
+  if (score === 0) return 0;
+  if (area === "api" && (test.framework === "restassured" || test.framework === "pytest"))
+    score += 6;
+  if (area === "ui" && (test.framework === "selenium" || test.framework === "playwright"))
+    score += 6;
+  if (area === "mobile" && test.framework === "appium") score += 6;
+  if ((area === "security" || area === "guard") && test.framework === "restassured")
+    score += 3;
+  if (test.tags.includes("smoke")) score += 1;
   return score;
 }
 
